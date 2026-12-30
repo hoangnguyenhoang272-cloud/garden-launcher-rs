@@ -83,6 +83,8 @@ jobs:
             -Wl,-force_load,target/aarch64-apple-ios/release/libgarden_core.a \
             -lz \
             -framework Foundation \
+            -framework CoreFoundation \
+            -framework CoreGraphics \
             -framework UIKit \
             -framework QuartzCore \
             -framework AVFAudio \
