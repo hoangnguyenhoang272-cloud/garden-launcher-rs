@@ -103,7 +103,6 @@ jobs:
           unzip -q Base-iOS16-27.ipa -d ipa_work
           FW_BIN="ipa_work/Payload/SDViOS.app/Frameworks/SDVModGarden.framework/SDVModGarden"
           cp SDVModGarden "$FW_BIN"
-          ./target/release/garden-packager prepare "$FW_BIN" --sig-capacity 65536
           codesign --force --sign - "$FW_BIN"
           ./target/release/garden-packager validate "$FW_BIN" --dylib --no-chained
           ./target/release/garden-packager inspect "$FW_BIN"
