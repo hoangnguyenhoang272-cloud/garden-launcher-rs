@@ -611,15 +611,18 @@ mod ios_runtime {
     /// Transitions a P/Invoke thread from `STATE_BLOCKING` (GC Safe) to `STATE_RUNNING`
     /// (GC Unsafe) before calling `mono_interp_get_imethod` / `mono_interp_transform_method`,
     /// and unconditionally transitions back on drop.
-    pub struct GcUnsafeGuard {
+    pub struct GcUnsafeGuard<'a> {
         exit_fn: MonoExitGcUnsafeFn,
         cookie: *mut c_void,
-        stackdata: Box<[*mut c_void; 2]>,
+        stackdata: &'a mut [*mut c_void; 2],
     }
 
-    impl GcUnsafeGuard {
-        pub unsafe fn enter(bindings: &MonoRuntimeBindings) -> Self {
-            let mut stackdata = Box::new([ptr::null_mut(); 2]);
+    impl<'a> GcUnsafeGuard<'a> {
+        #[inline(never)]
+        pub unsafe fn enter(
+            bindings: &MonoRuntimeBindings,
+            stackdata: &'a mut [*mut c_void; 2],
+        ) -> Self {
             let base_ptr = stackdata.as_mut_ptr() as *mut c_void;
             stackdata[0] = base_ptr;
             stackdata[1] = b"sdv_harmony_detour\0".as_ptr() as *mut c_void;
@@ -632,7 +635,7 @@ mod ios_runtime {
         }
     }
 
-    impl Drop for GcUnsafeGuard {
+    impl Drop for GcUnsafeGuard<'_> {
         fn drop(&mut self) {
             let base_ptr = self.stackdata.as_mut_ptr() as *mut c_void;
             unsafe { (self.exit_fn)(self.cookie, base_ptr) };
@@ -1188,7 +1191,8 @@ mod ios_runtime {
         });
 
         // Enter STATE_RUNNING (GC Unsafe) for mono_interp_get_imethod & mono_interp_transform_method
-        let gc_guard = unsafe { GcUnsafeGuard::enter(&bindings) };
+        let mut stackdata = [ptr::null_mut::<c_void>(); 2];
+        let gc_guard = unsafe { GcUnsafeGuard::enter(&bindings, &mut stackdata) };
         let orig_im = unsafe { (bindings.get_imethod)(orig_method) };
         let repl_im = unsafe { (bindings.get_imethod)(repl_method) };
 
