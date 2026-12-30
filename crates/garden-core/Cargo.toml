@@ -1,0 +1,12 @@
+[package]
+name = "garden-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rust core library for Garden Launcher iOS (Mod Manager, Save Manager, Dual Harmony Engine, Config, History, LAN Co-op, RAM Monitor)"
+
+[lib]
+name = "garden_core"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]

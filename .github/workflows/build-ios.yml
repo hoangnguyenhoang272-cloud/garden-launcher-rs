@@ -1,0 +1,102 @@
+name: Build & Package Garden Launcher Rust IPA
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run unit tests
+        run: cargo test --workspace
+      - name: Build packager CLI
+        run: cargo build --release -p garden-packager
+
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Build libgarden_core.a (aarch64-apple-ios) & garden-packager
+        run: |
+          cargo build --release -p garden-core --target aarch64-apple-ios
+          cargo build --release -p garden-packager
+
+      - name: Fetch upstream UIKit shell & base IPA (0% game files)
+        run: |
+          git clone --depth 1 https://github.com/hanprm9-dot/Garden-Launcher-iOS.git upstream
+          curl -fSL -o Base-iOS16-27.ipa \
+            https://github.com/hanprm9-dot/Garden-Launcher-iOS/releases/download/v3.0.16/Garden-Launcher-3.0.16-iOS16-27.ipa
+
+      - name: Patch Embedded.m to link Rust HarmonyEngine & Core
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("upstream/ModGarden/Embedded.m")
+          src = p.read_text(encoding="utf-8")
+          old = '#import "HarmonyEngine.m"'
+          assert old in src, "Missing #import HarmonyEngine.m in Embedded.m"
+          replacement = (
+              '#import "garden_core.h"\n'
+              'static void sdvInitHarmonyEngineOnBoot(NSString *docs) {\n'
+              '    sdv_harmony_init_on_boot(docs.length ? docs.fileSystemRepresentation : NULL);\n'
+              '}\n'
+          )
+          p.write_text(src.replace(old, replacement, 1), encoding="utf-8")
+          print("Patched Embedded.m to use Rust garden_core.h")
+          PY
+
+      - name: Compile SDVModGarden.framework (arm64 iOS) linked with Rust libgarden_core.a
+        run: |
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          clang -arch arm64 -isysroot "$SDK" -miphoneos-version-min=16.0 \
+            -fobjc-arc -O2 -dynamiclib \
+            -install_name @executable_path/Frameworks/SDVModGarden.framework/SDVModGarden \
+            -Iios/include -Iupstream/ModGarden -Iupstream/ModGarden/vendor \
+            upstream/ModGarden/Embedded.m \
+            upstream/ModGarden/vendor/miniz.c \
+            upstream/ModGarden/vendor/stb_vorbis.c \
+            ios/bridge/GardenRustBridge.m \
+            -Wl,-force_load,target/aarch64-apple-ios/release/libgarden_core.a \
+            -lz \
+            -framework Foundation \
+            -framework UIKit \
+            -framework QuartzCore \
+            -framework AVFAudio \
+            -framework GameController \
+            -framework CoreHaptics \
+            -framework PhotosUI \
+            -framework UniformTypeIdentifiers \
+            -framework Security \
+            -o SDVModGarden
+          ls -lh SDVModGarden
+          nm -gU SDVModGarden | grep -E 'garden_core_version|sdv_harmony_detour|sdv_harmony_init_on_boot'
+
+      - name: Package & Ad-Hoc Sign Garden-Launcher-Rust-3.0.16-iOS16-27.ipa
+        run: |
+          mkdir -p ipa_work dist
+          unzip -q Base-iOS16-27.ipa -d ipa_work
+          FW_BIN="ipa_work/Payload/SDViOS.app/Frameworks/SDVModGarden.framework/SDVModGarden"
+          cp SDVModGarden "$FW_BIN"
+          ./target/release/garden-packager prepare "$FW_BIN" --sig-capacity 65536
+          codesign --force --sign - "$FW_BIN"
+          ./target/release/garden-packager validate "$FW_BIN" --dylib --no-chained
+          ./target/release/garden-packager inspect "$FW_BIN"
+          (cd ipa_work && zip -qr ../dist/Garden-Launcher-Rust-3.0.16-iOS16-27.ipa Payload)
+          ls -lh dist/Garden-Launcher-Rust-3.0.16-iOS16-27.ipa
+
+      - name: Upload iOS IPA & staticlib artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Garden-Launcher-Rust-3.0.16-iOS16-27-IPA
+          path: |
+            dist/Garden-Launcher-Rust-3.0.16-iOS16-27.ipa
+            target/aarch64-apple-ios/release/libgarden_core.a
+            ios/include/garden_core.h

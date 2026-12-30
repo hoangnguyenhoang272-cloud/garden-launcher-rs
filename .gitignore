@@ -1,0 +1,7 @@
+/target
+/ios/dist
+/upstream
+/ipa_work
+/dist
+*.ipa
+.DS_Store
